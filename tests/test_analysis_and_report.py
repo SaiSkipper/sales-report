@@ -1,0 +1,95 @@
+from datetime import date
+
+import pytest
+from openpyxl import load_workbook
+
+from sales_report.analysis import filter_sales, monthly, summarize, years
+from sales_report.excel_report import build_report
+from sales_report.loader import Issue
+
+from .conftest import sale
+
+SALES = [
+    sale(date(2025, 12, 30), "Mouse", 2, 25.0, "Accessories", "South"),
+    sale(date(2026, 1, 5), "Laptop", 1, 1000.0),
+    sale(date(2026, 1, 20), "Mouse", 4, 25.0, "Accessories", "South"),
+    sale(date(2026, 3, 9), "Laptop", 2, 950.0, region="South"),
+]
+
+
+def test_summary_totals():
+    summary = summarize(SALES)
+
+    assert summary.revenue == 50 + 1000 + 100 + 1900
+    assert summary.orders == 4
+    assert summary.units == 9
+    assert summary.average_order == pytest.approx(3050 / 4)
+    assert (summary.first_date, summary.last_date) == (date(2025, 12, 30), date(2026, 3, 9))
+
+
+def test_groups_are_sorted_by_revenue_with_shares():
+    summary = summarize(SALES)
+
+    assert [(p.name, p.orders, p.units, p.revenue, p.category) for p in summary.products] == [
+        ("Laptop", 2, 3, 2900.0, "Computers"), ("Mouse", 2, 6, 150.0, "Accessories")]
+    assert sum(p.share for p in summary.products) == pytest.approx(1)
+    assert [r.name for r in summary.regions] == ["South", "North"]
+    assert summary.top_product.name == "Laptop"
+
+
+def test_monthly_includes_empty_months_and_growth():
+    months = monthly(SALES)
+
+    assert [(m.label, m.revenue) for m in months] == [
+        ("Dec 2025", 50.0), ("Jan 2026", 1100.0), ("Feb 2026", 0.0), ("Mar 2026", 1900.0)]
+    assert months[0].growth is None
+    assert months[1].growth == pytest.approx(21.0)  # 50 -> 1100
+    assert months[2].growth == pytest.approx(-1.0)
+    assert months[3].growth is None  # no growth from zero
+    assert summarize(SALES).best_month.label == "Mar 2026"
+
+
+def test_filters():
+    assert len(filter_sales(SALES, year=2026)) == 3
+    assert len(filter_sales(SALES, start=date(2026, 1, 5), end=date(2026, 1, 20))) == 2  # inclusive
+    assert years(SALES) == [2025, 2026]
+
+
+def test_empty_summary():
+    summary = summarize([])
+
+    assert summary.revenue == 0 and summary.average_order == 0
+    assert summary.best_month is None and summary.top_product is None
+
+
+def test_excel_report_contents(tmp_path):
+    summary = summarize(SALES)
+    path = build_report(summary, SALES, [Issue(7, "date is missing")], tmp_path / "out" / "report.xlsx",
+                        title="Q1 report", source="test.xlsx")
+
+    workbook = load_workbook(path)
+    assert workbook.sheetnames == ["Summary", "Monthly", "Products", "Categories", "Regions", "Data", "Issues"]
+
+    overview = workbook["Summary"]
+    assert overview["B2"].value == "Q1 report"
+    assert overview["C5"].value == 3050
+    assert overview["C11"].value == 1  # rows skipped
+
+    months = workbook["Monthly"]
+    assert [months.cell(row=r, column=4).value for r in range(2, 6)] == [50, 1100, 0, 1900]
+    assert months["A6"].value == "Total" and months["D6"].value == "=SUM(D2:D5)"  # a real Excel formula
+    assert len(months._charts) == 1
+
+    products = workbook["Products"]
+    assert products["A2"].value == "Laptop" and products["B2"].value == "Computers"
+    assert len(products._charts) == 1 and len(workbook["Regions"]._charts) == 1
+
+    data = workbook["Data"]
+    assert data.max_row == 5 and "SalesData" in data.tables
+    assert workbook["Issues"]["B2"].value == "date is missing"
+
+
+def test_report_without_issues_or_sales(tmp_path):
+    path = build_report(summarize([]), [], [], tmp_path / "empty.xlsx")
+
+    assert "Issues" not in load_workbook(path).sheetnames
