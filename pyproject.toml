@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sales-report"
+version = "1.0.0"
+description = "Turn raw sales data from Excel, CSV or Google Sheets into a formatted Excel report with charts."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["openpyxl>=3.1"]
+keywords = ["excel", "openpyxl", "google-sheets", "reporting", "automation"]
+
+[project.optional-dependencies]
+google = ["gspread>=6.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+sales-report = "sales_report.cli:main"
+
+[project.gui-scripts]
+sales-report-app = "sales_report.gui:main"
+
+[tool.setuptools.packages.find]
+include = ["sales_report*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

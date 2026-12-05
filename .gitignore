@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+reports/
+.env
+.vscode/
+.idea/
+
+# Google service account keys and generated reports
+*.json
+!package.json
+*report*.xlsx
