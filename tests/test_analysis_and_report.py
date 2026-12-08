@@ -93,3 +93,18 @@ def test_report_without_issues_or_sales(tmp_path):
     path = build_report(summarize([]), [], [], tmp_path / "empty.xlsx")
 
     assert "Issues" not in load_workbook(path).sheetnames
+
+
+def test_text_from_the_data_never_becomes_a_formula(tmp_path):
+    # A product name such as =HYPERLINK(...) in someone's sales file must stay text in the report.
+    trap = '=HYPERLINK("https://evil.example","Click")'
+    sales = [sale(date(2026, 3, 1), product=trap, category="=1+1", region="=2+2")]
+    path = build_report(summarize(sales), sales, [Issue(3, "=3+3")], tmp_path / "report.xlsx", title="=4+4")
+
+    workbook = load_workbook(path)
+    data_values = {trap, "=1+1", "=2+2", "=3+3", "=4+4"}
+    found = [(sheet.title, cell.coordinate) for sheet in workbook for row in sheet.iter_rows() for cell in row
+             if cell.data_type == "f" and not str(cell.value).startswith("=SUM(")]
+    texts = {cell.value for sheet in workbook for row in sheet.iter_rows() for cell in row if cell.data_type == "s"}
+    assert found == []
+    assert data_values <= texts

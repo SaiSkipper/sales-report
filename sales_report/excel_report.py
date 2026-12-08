@@ -30,6 +30,13 @@ TOTAL_FONT = Font(bold=True)
 TOTAL_BORDER = Border(top=Side(style="thin", color=BLUE), bottom=Side(style="double", color=BLUE))
 
 
+def _as_text(*cells) -> None:
+    """Keep text from the sales file as text: openpyxl would turn "=..." into a live formula."""
+    for cell in cells:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
 def _header(ws: Worksheet, row: int, titles: list[str]) -> None:
     for column, title in enumerate(titles, start=1):
         cell = ws.cell(row=row, column=column, value=title)
@@ -65,10 +72,12 @@ def _summary_sheet(ws: Worksheet, summary: Summary, title: str, source: str, iss
     ws.title = "Summary"
     ws.sheet_view.showGridLines = False
     ws["B2"] = title
+    _as_text(ws["B2"])
     ws["B2"].font = Font(size=20, bold=True, color=BLUE)
     period = (f"{summary.first_date:%d %b %Y} – {summary.last_date:%d %b %Y}"
               if summary.first_date and summary.last_date else "no data")
     ws["B3"] = f"Period: {period}   ·   Source: {source}"
+    _as_text(ws["B3"])
     ws["B3"].font = Font(italic=True, color="595959")
 
     best = summary.best_month
@@ -86,6 +95,7 @@ def _summary_sheet(ws: Worksheet, summary: Summary, title: str, source: str, iss
         row = 5 + offset
         label_cell = ws.cell(row=row, column=2, value=label)
         value_cell = ws.cell(row=row, column=3, value=value)
+        _as_text(value_cell)
         label_cell.font = Font(color="595959")
         value_cell.font = Font(size=13, bold=True)
         value_cell.alignment = Alignment(horizontal="left")
@@ -148,6 +158,7 @@ def _group_sheet(ws: Worksheet, rows: list[GroupRow], name: str, with_category: 
         formats = [None] * (1 + offset) + [INTEGER, INTEGER, MONEY, PERCENT]
         for column, (value, number_format) in enumerate(zip(values, formats), start=1):
             cell = ws.cell(row=index, column=column, value=value)
+            _as_text(cell)
             if number_format:
                 cell.number_format = number_format
     last = len(rows) + 1
@@ -184,6 +195,7 @@ def _data_sheet(ws: Worksheet, sales: list[Sale]) -> None:
     ws.append(titles)
     for sale in sales:
         ws.append([sale.date, sale.product, sale.category, sale.region, sale.quantity, sale.unit_price, sale.total])
+        _as_text(*ws[ws.max_row][1:4])
     for row in ws.iter_rows(min_row=2):
         row[0].number_format = DATE
         row[4].number_format = INTEGER
@@ -203,7 +215,7 @@ def _issues_sheet(ws: Worksheet, issues: list[Issue]) -> None:
     _header(ws, 1, ["Row in source", "Problem"])
     for index, issue in enumerate(issues, start=2):
         ws.cell(row=index, column=1, value=issue.row)
-        ws.cell(row=index, column=2, value=issue.reason)
+        _as_text(ws.cell(row=index, column=2, value=issue.reason))
     ws.freeze_panes = "A2"
     _fit_columns(ws, maximum=80)
 
