@@ -130,3 +130,7 @@ no internet connection or Google account. They run on GitHub Actions on Linux an
 - Compare two periods side by side (this year vs last year)
 - Send the report by e-mail on a schedule
 - Currency setting for the number formats
+
+## License
+
+MIT, see [LICENSE](LICENSE).
