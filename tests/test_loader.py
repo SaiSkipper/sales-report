@@ -56,6 +56,16 @@ def test_map_columns_understands_different_header_names():
     assert columns == {"date": 0, "product": 1, "region": 2, "quantity": 3, "total": 4}
 
 
+def test_map_columns_reads_arabic_headers():
+    # Written the way people really type them: with or without hamza and taa marbuta.
+    columns = map_columns(["التاريخ", "الصنف", "الفئة", "الفرع", "الكمية", "سعر الوحدة", "الإجمالي"])
+
+    assert columns == {"date": 0, "product": 1, "category": 2, "region": 3, "quantity": 4, "unit_price": 5,
+                       "total": 6}
+    assert map_columns(["تاريخ", "المنتج", "الكميه", "السعر"]) == {"date": 0, "product": 1, "quantity": 2,
+                                                                   "unit_price": 3}
+
+
 def test_map_columns_explains_what_is_missing():
     with pytest.raises(ValueError, match=r"Missing column\(s\): quantity, unit price or total.*Columns found: Date"):
         map_columns(["Date", "Product"])

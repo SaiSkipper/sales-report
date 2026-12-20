@@ -11,7 +11,7 @@ Turns raw sales data — an Excel export, a CSV file or a Google Sheet — into 
 
 ## What it does
 
-1. **Reads messy data.** Column names are recognized in many variations (`Qty`, `Units`, `Quantity`…),
+1. **Reads messy data.** Column names are recognized in many variations, in English or Arabic (`Qty`, `Units`, `الكمية`…),
    dates in several formats (`2026-03-14`, `14/03/2026`, `14 Mar 2026`, Excel serial numbers),
    and prices like `$1,299.00`, `1.299,00`-style decimal commas or `45 JOD`.
 2. **Validates every row.** Broken rows (missing product, `"two"` as a quantity, `31/02`, negative amounts…)
@@ -69,12 +69,12 @@ One row per sale. The header row can be anywhere at the top and the column order
 
 | Field | Required | Accepted header names |
 |---|---|---|
-| Date | yes | Date, Order Date, Sale Date, Invoice Date |
-| Product | yes | Product, Item, Product Name, Description |
-| Quantity | yes | Quantity, Qty, Units, Units Sold |
-| Unit price **or** total | one of them | Unit Price, Price · Total, Revenue, Amount, Line Total |
-| Category | no | Category, Group, Type |
-| Region | no | Region, City, Branch, Store, Location |
+| Date | yes | Date, Order Date, Sale Date, Invoice Date · التاريخ، تاريخ البيع |
+| Product | yes | Product, Item, Product Name, Description · المنتج، الصنف، البيان |
+| Quantity | yes | Quantity, Qty, Units, Units Sold · الكمية، العدد |
+| Unit price **or** total | one of them | Unit Price, Price · Total, Revenue, Amount, Line Total · السعر، سعر الوحدة · الإجمالي، المبلغ |
+| Category | no | Category, Group, Type · الفئة، التصنيف |
+| Region | no | Region, City, Branch, Store, Location · المنطقة، المدينة، الفرع |
 
 ## Google Sheets
 

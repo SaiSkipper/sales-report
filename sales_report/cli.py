@@ -111,6 +111,9 @@ def main(argv: list[str] | None = None) -> int:
         sales = filter_sales(result.sales, args.start, args.end, args.year)
         summary = summarize(sales)
         print_summary(result, len(sales), summary)
+        if not sales:
+            where = "in the chosen dates" if (args.start or args.end or args.year) else "in the file"
+            print(f"\nsales-report: No sales {where}, so the report is empty.", file=sys.stderr)
 
         output = build_report(summary, sales, result.issues, args.output or default_output, args.title, result.source)
         print(f"\nExcel report saved to {output}")

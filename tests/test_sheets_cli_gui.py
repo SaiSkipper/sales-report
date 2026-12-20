@@ -123,6 +123,11 @@ def test_cli_default_output_name(csv_file, capsys):
     assert (csv_file.parent / "export report.xlsx").exists()
 
 
+def test_cli_says_when_no_sales_match(csv_file, tmp_path, capsys):
+    assert main([str(csv_file), "--from", "2099-01-01", "-o", str(tmp_path / "r.xlsx")]) == EXIT_OK
+    assert "No sales" in capsys.readouterr().err
+
+
 def test_cli_errors(tmp_path, capsys):
     assert main([str(tmp_path / "missing.xlsx")]) == EXIT_ERROR
     bad = tmp_path / "bad.csv"

@@ -15,14 +15,22 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 # Accepted header names for each field, compared after normalizing case, spaces and _ / -.
+# Arabic names are written folded (ا for أ إ آ, ه for ة, ي for ى), as normalize_header folds them.
 COLUMN_ALIASES: dict[str, set[str]] = {
-    "date": {"date", "order date", "sale date", "invoice date", "day"},
-    "product": {"product", "item", "product name", "item name", "description"},
-    "category": {"category", "product category", "group", "type"},
-    "region": {"region", "city", "branch", "store", "location", "area"},
-    "quantity": {"quantity", "qty", "units", "units sold", "count"},
-    "unit_price": {"unit price", "price", "price per unit", "unit cost"},
-    "total": {"total", "revenue", "sales", "amount", "line total", "total price"},
+    "date": {"date", "order date", "sale date", "invoice date", "day",
+             "التاريخ", "تاريخ", "تاريخ البيع", "تاريخ الفاتوره", "اليوم"},
+    "product": {"product", "item", "product name", "item name", "description",
+                "المنتج", "منتج", "الصنف", "صنف", "اسم المنتج", "اسم الصنف", "البيان", "الوصف"},
+    "category": {"category", "product category", "group", "type",
+                 "الفئه", "فئه", "التصنيف", "تصنيف", "المجموعه", "النوع"},
+    "region": {"region", "city", "branch", "store", "location", "area",
+               "المنطقه", "منطقه", "المدينه", "مدينه", "الفرع", "فرع", "المتجر", "الموقع"},
+    "quantity": {"quantity", "qty", "units", "units sold", "count",
+                 "الكميه", "كميه", "العدد", "عدد", "الوحدات المباعه"},
+    "unit_price": {"unit price", "price", "price per unit", "unit cost",
+                   "السعر", "سعر", "سعر الوحده", "سعر القطعه", "السعر الافرادي"},
+    "total": {"total", "revenue", "sales", "amount", "line total", "total price",
+              "الاجمالي", "اجمالي", "المجموع", "المبلغ", "الايراد", "المبيعات", "قيمه البيع"},
 }
 REQUIRED = ("date", "product", "quantity")
 
@@ -60,8 +68,11 @@ class LoadResult:
 # --------------------------------------------------------------------------- value parsing
 
 
+_ARABIC_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي", "ـ": None})
+
+
 def normalize_header(value: Any) -> str:
-    return re.sub(r"[\s_\-]+", " ", str(value or "").strip().lower())
+    return re.sub(r"[\s_\-]+", " ", str(value or "").strip().lower().translate(_ARABIC_FOLD))
 
 
 def is_missing(value: Any) -> bool:
