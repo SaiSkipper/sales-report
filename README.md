@@ -1,6 +1,6 @@
 # Sales Report
 
-![tests](https://img.shields.io/badge/tests-54%20passed-brightgreen)
+[![tests](https://github.com/SaiSkipper/sales-report/actions/workflows/tests.yml/badge.svg)](https://github.com/SaiSkipper/sales-report/actions/workflows/tests.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![openpyxl](https://img.shields.io/badge/openpyxl-3.1-green)
 
