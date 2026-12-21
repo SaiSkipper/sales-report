@@ -156,7 +156,7 @@ def _group_sheet(ws: Worksheet, rows: list[GroupRow], name: str, with_category: 
         values = [row.name] + ([row.category] if with_category else []) + [row.orders, row.units, row.revenue,
                                                                            row.share]
         formats = [None] * (1 + offset) + [INTEGER, INTEGER, MONEY, PERCENT]
-        for column, (value, number_format) in enumerate(zip(values, formats), start=1):
+        for column, (value, number_format) in enumerate(zip(values, formats, strict=False), start=1):
             cell = ws.cell(row=index, column=column, value=value)
             _as_text(cell)
             if number_format:

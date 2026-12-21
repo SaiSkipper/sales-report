@@ -83,7 +83,7 @@ def write_excel(rows: list[list], path: Path) -> None:
     for cells in sheet.iter_rows(min_row=2):
         cells[0].number_format = "yyyy-mm-dd"
         cells[5].number_format = "#,##0.00"
-    for column, width in zip("ABCDEF", (12, 30, 14, 10, 10, 12)):
+    for column, width in zip("ABCDEF", (12, 30, 14, 10, 10, 12), strict=False):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = "A2"
     workbook.save(path)

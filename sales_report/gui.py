@@ -9,11 +9,12 @@ import os
 import queue
 import threading
 import tkinter as tk
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Any, Callable
+from typing import Any
 
 from .analysis import Summary, filter_sales, summarize, years
 from .excel_report import build_report
@@ -388,7 +389,7 @@ class App:
 
         period = (f"{summary.first_date:%d %b %Y} – {summary.last_date:%d %b %Y}" if summary.first_date else "no data")
         self.source_label.configure(text=f"{self.result.source}   ·   {period}")
-        for (title, value, note), card in zip(self.card_widgets, summary_cards(summary)):
+        for (title, value, note), card in zip(self.card_widgets, summary_cards(summary), strict=False):
             title.configure(text=card.title)
             value.configure(text=card.value)
             note.configure(text=card.note)

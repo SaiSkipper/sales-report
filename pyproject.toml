@@ -13,7 +13,7 @@ keywords = ["excel", "openpyxl", "google-sheets", "reporting", "automation"]
 
 [project.optional-dependencies]
 google = ["gspread>=6.0"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
 sales-report = "sales_report.cli:main"
@@ -27,3 +27,10 @@ include = ["sales_report*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]

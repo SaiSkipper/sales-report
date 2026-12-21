@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import csv
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 # Accepted header names for each field, compared after normalizing case, spaces and _ / -.
 # Arabic names are written folded (ا for أ إ آ, ه for ة, ي for ى), as normalize_header folds them.

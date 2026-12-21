@@ -17,6 +17,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev,google]"
+      - run: ruff check .
       - run: pytest -v
       - name: Build a report from the sample data
         run: sales-report sample_data/sales.xlsx -o build/report.xlsx
