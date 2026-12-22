@@ -8,6 +8,8 @@ fatal: they are skipped and reported as issues with their row number.
 from __future__ import annotations
 
 import csv
+import io
+import math
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -15,28 +17,36 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .numbers import parse_decimal, uses_decimal_comma
+
 # Accepted header names for each field, compared after normalizing case, spaces and _ / -.
+# When a file has several of them ("Amount" and "Line total"), the one listed first here is used.
 # Arabic names are written folded (ا for أ إ آ, ه for ة, ي for ى), as normalize_header folds them.
-COLUMN_ALIASES: dict[str, set[str]] = {
-    "date": {"date", "order date", "sale date", "invoice date", "day",
-             "التاريخ", "تاريخ", "تاريخ البيع", "تاريخ الفاتوره", "اليوم"},
-    "product": {"product", "item", "product name", "item name", "description",
-                "المنتج", "منتج", "الصنف", "صنف", "اسم المنتج", "اسم الصنف", "البيان", "الوصف"},
-    "category": {"category", "product category", "group", "type",
-                 "الفئه", "فئه", "التصنيف", "تصنيف", "المجموعه", "النوع"},
-    "region": {"region", "city", "branch", "store", "location", "area",
-               "المنطقه", "منطقه", "المدينه", "مدينه", "الفرع", "فرع", "المتجر", "الموقع"},
-    "quantity": {"quantity", "qty", "units", "units sold", "count",
-                 "الكميه", "كميه", "العدد", "عدد", "الوحدات المباعه"},
-    "unit_price": {"unit price", "price", "price per unit", "unit cost",
-                   "السعر", "سعر", "سعر الوحده", "سعر القطعه", "السعر الافرادي"},
-    "total": {"total", "revenue", "sales", "amount", "line total", "total price",
-              "الاجمالي", "اجمالي", "المجموع", "المبلغ", "الايراد", "المبيعات", "قيمه البيع"},
+COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "date": ("sale date", "order date", "date", "invoice date", "day",
+             "تاريخ البيع", "التاريخ", "تاريخ", "تاريخ الفاتوره", "اليوم"),
+    "product": ("product", "product name", "item", "item name", "description",
+                "المنتج", "منتج", "اسم المنتج", "الصنف", "صنف", "اسم الصنف", "البيان", "الوصف"),
+    "category": ("category", "product category", "group", "type",
+                 "الفئه", "فئه", "التصنيف", "تصنيف", "المجموعه", "النوع"),
+    "region": ("region", "city", "branch", "store", "location", "area",
+               "المنطقه", "منطقه", "المدينه", "مدينه", "الفرع", "فرع", "المتجر", "الموقع"),
+    "quantity": ("quantity", "qty", "units sold", "units", "count",
+                 "الكميه", "كميه", "الوحدات المباعه", "العدد", "عدد"),
+    "unit_price": ("unit price", "price per unit", "price",
+                   "سعر الوحده", "سعر القطعه", "السعر الافرادي", "السعر", "سعر"),
+    "total": ("line total", "total", "total price", "revenue", "amount", "sales",
+              "الاجمالي", "اجمالي", "المجموع", "قيمه البيع", "المبلغ", "الايراد", "المبيعات"),
 }
 REQUIRED = ("date", "product", "quantity")
 
-DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y/%m/%d", "%d %b %Y", "%d %B %Y",
-                "%b %d, %Y", "%B %d, %Y", "%Y-%m-%d %H:%M:%S")
+DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%b-%y",
+                "%b %d, %Y", "%B %d, %Y")
+_TIME = re.compile(r"[T\s,]+\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?\s*([AaPp][Mm])?\s*(Z|[+-]\d{2}:?\d{2})?$")
+_NUMERIC_DATE = re.compile(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # Excel files cannot hold these
+EXCEL_ERRORS = {"#N/A", "#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#NUM!", "#NULL!", "#SPILL!", "#CALC!"}
+HEADER_SEARCH = 20  # a title or an address may stand above the header row
 EXCEL_EPOCH = date(1899, 12, 30)  # Excel and Google Sheets count days from here
 MISSING = {"", "-", "n/a", "na", "null", "none", "?"}
 UNKNOWN = "Unknown"
@@ -64,6 +74,8 @@ class LoadResult:
     sales: list[Sale] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     source: str = ""
+    sheet: str = ""  # the Excel sheet that was read
+    other_sheets: list[str] = field(default_factory=list)  # sheets that also hold sales, and were not read
 
 
 # --------------------------------------------------------------------------- value parsing
@@ -80,7 +92,23 @@ def is_missing(value: Any) -> bool:
     return value is None or (isinstance(value, str) and value.strip().lower() in MISSING)
 
 
-def parse_date(value: Any) -> date:
+def _digits(value: Any) -> str:
+    """Text with Arabic digits as plain ones."""
+    return "".join(str(int(ch)) if ch.isdecimal() else ch for ch in str(value).strip())
+
+
+def month_comes_first(values: Iterable[Any]) -> bool:
+    """Whether a file writes 12/25/2026: some date can only be read that way and none the other way."""
+    month_first = False
+    for value in values:
+        if isinstance(value, str) and (match := _NUMERIC_DATE.match(_digits(value))):
+            if int(match[1]) > 12:
+                return False
+            month_first = month_first or int(match[2]) > 12
+    return month_first
+
+
+def parse_date(value: Any, month_first: bool = False) -> date:
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -92,36 +120,43 @@ def parse_date(value: Any) -> date:
     if is_missing(value):
         raise ValueError("date is missing")
     text = str(value).strip()
+    day = _TIME.sub("", _digits(value))
+    if match := _NUMERIC_DATE.fullmatch(day):
+        first, second, year = (int(part) for part in match.groups())
+        year += 2000 if len(match[3]) == 2 else 0
+        try:
+            return date(year, first, second) if month_first else date(year, second, first)
+        except ValueError:
+            pass
     for fmt in DATE_FORMATS:
         try:
-            return datetime.strptime(text, fmt).date()
+            return datetime.strptime(day, fmt).date()
         except ValueError:
             continue
     raise ValueError(f"{text!r} is not a valid date (use YYYY-MM-DD or DD/MM/YYYY)")
 
 
-def parse_number(value: Any, name: str) -> float:
+def parse_number(value: Any, name: str, decimal_comma: bool = False) -> float:
+    """decimal_comma: how to read 1,250 and 1.250, which alone can mean either."""
     if isinstance(value, bool):
         raise ValueError(f"{name} is not a number")
-    if isinstance(value, (int, float)):
-        return float(value)
     if is_missing(value):
         raise ValueError(f"{name} is missing")
-    text = re.sub(r"[^\d.,\-]", "", str(value))  # drop currency symbols, spaces, letters like "JOD"
-    if "," in text and "." in text:
-        text = text.replace(",", "")  # 1,234.50
-    elif text.count(",") == 1 and len(text.split(",")[1]) != 3:
-        text = text.replace(",", ".")  # 12,5 (decimal comma)
-    else:
-        text = text.replace(",", "")  # 1,234
-    try:
-        return float(text)
-    except ValueError:
-        raise ValueError(f"{name} {str(value).strip()!r} is not a number") from None
+    number = float(value) if isinstance(value, (int, float)) else float(parse_decimal(value, name, decimal_comma))
+    if not math.isfinite(number):
+        raise ValueError(f"{name} is not a number")
+    return number
 
 
-def clean_text(value: Any, default: str = "") -> str:
-    return default if is_missing(value) else re.sub(r"\s+", " ", str(value)).strip()
+def clean_text(value: Any, default: str = "", name: str = "text") -> str:
+    if is_missing(value):
+        return default
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # a product code typed as a number: 1001, not 1001.0
+    text = re.sub(r"\s+", " ", _CONTROL.sub("", str(value))).strip()
+    if text in EXCEL_ERRORS:
+        raise ValueError(f"{name} is an Excel error ({text})")
+    return text or default
 
 
 # --------------------------------------------------------------------------- rows
@@ -129,13 +164,12 @@ def clean_text(value: Any, default: str = "") -> str:
 
 def map_columns(headers: Sequence[Any]) -> dict[str, int]:
     """Find which column holds which field. Raises ValueError naming what is missing."""
+    names = [normalize_header(header) for header in headers]
     found: dict[str, int] = {}
-    for index, header in enumerate(headers):
-        name = normalize_header(header)
-        for field_name, aliases in COLUMN_ALIASES.items():
-            if name in aliases and field_name not in found:
-                found[field_name] = index
-                break
+    for field_name, aliases in COLUMN_ALIASES.items():
+        alias = next((alias for alias in aliases if alias in names), None)
+        if alias is not None:
+            found[field_name] = names.index(alias)
 
     missing = [name for name in REQUIRED if name not in found]
     if "unit_price" not in found and "total" not in found:
@@ -146,17 +180,18 @@ def map_columns(headers: Sequence[Any]) -> dict[str, int]:
     return found
 
 
-def parse_row(row: Sequence[Any], columns: dict[str, int]) -> Sale:
+def parse_row(row: Sequence[Any], columns: dict[str, int], decimal_comma: bool = False,
+              month_first: bool = False) -> Sale:
     def cell(name: str) -> Any:
         index = columns.get(name)
         return row[index] if index is not None and index < len(row) else None
 
-    product = clean_text(cell("product"))
+    product = clean_text(cell("product"), name="product")
     if not product:
         raise ValueError("product is missing")
-    sale_date = parse_date(cell("date"))
+    sale_date = parse_date(cell("date"), month_first)
 
-    quantity = parse_number(cell("quantity"), "quantity")
+    quantity = parse_number(cell("quantity"), "quantity", decimal_comma)
     if quantity <= 0 or quantity != int(quantity):
         raise ValueError(f"quantity must be a positive whole number, got {quantity:g}")
     quantity = int(quantity)
@@ -164,10 +199,10 @@ def parse_row(row: Sequence[Any], columns: dict[str, int]) -> Sale:
     has_price = "unit_price" in columns and not is_missing(cell("unit_price"))
     has_total = "total" in columns and not is_missing(cell("total"))
     if has_price:
-        unit_price = parse_number(cell("unit_price"), "unit price")
-        total = parse_number(cell("total"), "total") if has_total else unit_price * quantity
+        unit_price = parse_number(cell("unit_price"), "unit price", decimal_comma)
+        total = parse_number(cell("total"), "total", decimal_comma) if has_total else unit_price * quantity
     elif has_total:
-        total = parse_number(cell("total"), "total")
+        total = parse_number(cell("total"), "total", decimal_comma)
         unit_price = total / quantity
     else:
         raise ValueError("unit price is missing")
@@ -177,31 +212,50 @@ def parse_row(row: Sequence[Any], columns: dict[str, int]) -> Sale:
     return Sale(
         date=sale_date,
         product=product,
-        category=clean_text(cell("category"), UNKNOWN),
-        region=clean_text(cell("region"), UNKNOWN),
+        category=clean_text(cell("category"), UNKNOWN, "category"),
+        region=clean_text(cell("region"), UNKNOWN, "region"),
         quantity=quantity,
-        unit_price=round(unit_price, 2),
-        total=round(total, 2),
+        unit_price=round(unit_price, 4),
+        total=round(total, 3),  # a dinar has three decimals
     )
 
 
-def rows_to_sales(rows: Iterable[Sequence[Any]], source: str = "") -> LoadResult:
-    """Turn raw rows (the first non-empty one being the header) into sales and issues."""
-    result = LoadResult(source=source)
-    columns: dict[str, int] | None = None
-    for number, row in enumerate(rows, start=1):
-        if all(is_missing(value) for value in row):
-            continue
-        if columns is None:
-            columns = map_columns(row)
-            continue
+def find_header(rows: Sequence[Sequence[Any]]) -> tuple[int, dict[str, int]]:
+    """The first row near the top that names the columns. The error is about the row that came closest."""
+    best: tuple[int, ValueError] | None = None
+    for position, row in enumerate(rows[:HEADER_SEARCH]):
         try:
-            result.sales.append(parse_row(row, columns))
+            return position, map_columns(row)
+        except ValueError as error:
+            names = {normalize_header(value) for value in row}
+            known = sum(not names.isdisjoint(aliases) for aliases in COLUMN_ALIASES.values())
+            if best is None or known > best[0]:
+                best = (known, error)
+    raise best[1] if best else ValueError("The file is empty")
+
+
+def rows_to_sales(rows: Iterable[Sequence[Any]], source: str = "") -> LoadResult:
+    """Turn raw rows (a header somewhere near the top, then one sale per row) into sales and issues."""
+    result = LoadResult(source=source)
+    filled = [(number, row) for number, row in enumerate(rows, start=1) if not all(is_missing(v) for v in row)]
+    if not filled:
+        raise ValueError("The file is empty")
+    position, columns = find_header([row for _, row in filled])
+    filled = filled[position + 1:]
+
+    def column(name: str) -> list[Any]:
+        index = columns.get(name)
+        return [] if index is None else [row[index] for _, row in filled if index < len(row)]
+
+    decimal_comma = uses_decimal_comma(
+        value for name in ("quantity", "unit_price", "total") for value in column(name) if isinstance(value, str))
+    month_first = month_comes_first(column("date"))
+    for number, row in filled:
+        try:
+            result.sales.append(parse_row(row, columns, decimal_comma, month_first))
         except ValueError as error:
             result.issues.append(Issue(number, str(error)))
 
-    if columns is None:
-        raise ValueError("The file is empty")
     result.sales.sort(key=lambda sale: sale.date)
     return result
 
@@ -210,26 +264,75 @@ def rows_to_sales(rows: Iterable[Sequence[Any]], source: str = "") -> LoadResult
 
 
 def load_csv(path: Path) -> LoadResult:
-    with open(path, encoding="utf-8-sig", newline="") as handle:
-        sample = handle.read(4096)
-        handle.seek(0)
-        try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-        except csv.Error:
-            dialect = csv.excel
-        return rows_to_sales(csv.reader(handle, dialect), source=path.name)
+    data = path.read_bytes()
+    try:  # Excel's "Unicode Text" is UTF-16, its "CSV UTF-8" starts with a mark
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path.name} is not saved as UTF-8, so names could come out wrong. In Excel, choose "
+                         "Save As and the type \"CSV UTF-8\", or open the .xlsx file directly") from None
+
+    def read(delimiter: str) -> list[list[str]]:
+        return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+
+    def known_headers(rows: list[list[str]]) -> int:
+        every_alias = {alias for aliases in COLUMN_ALIASES.values() for alias in aliases}
+        return max((sum(normalize_header(cell) in every_alias for cell in row) for row in rows[:HEADER_SEARCH]),
+                   default=0)
+
+    try:
+        return rows_to_sales(max((read(mark) for mark in ",;\t|"), key=known_headers), source=path.name)
+    except csv.Error as error:
+        raise ValueError(f"{path.name} could not be read as a CSV file ({error})") from None
+
+
+def _holds_sales(worksheet: Any) -> bool:
+    """Whether a sheet has the columns of a sales list and at least one row under them."""
+    worksheet.reset_dimensions()
+    rows = [row for row in worksheet.iter_rows(max_row=HEADER_SEARCH + 1, values_only=True)
+            if not all(is_missing(value) for value in row)]
+    try:
+        return find_header(rows)[0] < len(rows) - 1
+    except ValueError:
+        return False
 
 
 def load_excel(path: Path, sheet: str | None = None) -> LoadResult:
     from openpyxl import load_workbook
 
-    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+    except OSError:
+        raise
+    except Exception as error:  # openpyxl raises several kinds for damaged or non-Excel files
+        raise ValueError(f"{path.name} could not be opened as an Excel file ({error})") from None
     try:
         if sheet and sheet not in workbook.sheetnames:
             raise ValueError(f"No sheet named {sheet!r}. Sheets: {', '.join(workbook.sheetnames)}")
-        worksheet = workbook[sheet] if sheet else workbook.active
-        source = f"{path.name} › {worksheet.title}"
-        return rows_to_sales(worksheet.iter_rows(values_only=True), source=source)
+        chosen: LoadResult | None = None
+        others: list[str] = []
+        problem: ValueError | None = None
+        for worksheet in workbook.worksheets:
+            if sheet and chosen is None and worksheet.title != sheet:
+                if _holds_sales(worksheet):
+                    others.append(worksheet.title)
+                continue
+            if chosen is not None:
+                if _holds_sales(worksheet):
+                    others.append(worksheet.title)
+                continue
+            worksheet.reset_dimensions()  # some programs write a wrong size, which would hide rows
+            try:
+                chosen = rows_to_sales(worksheet.iter_rows(values_only=True), f"{path.name} › {worksheet.title}")
+                chosen.sheet = worksheet.title
+            except ValueError as error:  # a cover page or notes: the sales may be on the next sheet
+                if sheet:
+                    raise
+                if problem is None or str(problem) == "The file is empty":
+                    problem = error
+        if chosen is None:
+            raise problem or ValueError("The file is empty")
+        chosen.other_sheets = others
+        return chosen
     finally:
         workbook.close()
 

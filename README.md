@@ -13,7 +13,8 @@ Turns raw sales data — an Excel export, a CSV file or a Google Sheet — into 
 
 1. **Reads messy data.** Column names are recognized in many variations, in English or Arabic (`Qty`, `Units`, `الكمية`…),
    dates in several formats (`2026-03-14`, `14/03/2026`, `14 Mar 2026`, Excel serial numbers),
-   and prices like `$1,299.00`, `1.299,00`-style decimal commas or `45 JOD`.
+   and prices like `$1,299.00`, `1.299,00`-style decimal commas, `45 JOD` or `٣٥٠`. Text with two numbers in it
+   (`10 x 5`) is reported, never guessed. A file with dates like `12/25/2026` is read month first throughout.
 2. **Validates every row.** Broken rows (missing product, `"two"` as a quantity, `31/02`, negative amounts…)
    are left out and listed with their row number, instead of crashing or silently corrupting the totals.
 3. **Analyzes**: revenue, orders, units, average order value, month-by-month trend with growth,
@@ -65,7 +66,8 @@ The command also prints a summary in the terminal, including a small revenue-by-
 
 ### Expected input
 
-One row per sale. The header row can be anywhere at the top and the column order does not matter:
+One row per sale. The header row can stand below a title, the column order does not matter, and in a workbook
+the first sheet with these columns is read (the others are named, and you can choose one):
 
 | Field | Required | Accepted header names |
 |---|---|---|
@@ -102,6 +104,7 @@ sales-report --google "https://docs.google.com/spreadsheets/d/…" --credentials
 
 ```text
 sales_report/
+├── numbers.py       # reading prices and quantities as people type them
 ├── loader.py        # reading Excel/CSV, header matching, date/number parsing, row validation
 ├── analysis.py      # totals, monthly trend, group-by product/category/region
 ├── excel_report.py  # the formatted workbook: styles, formulas, conditional formatting, charts

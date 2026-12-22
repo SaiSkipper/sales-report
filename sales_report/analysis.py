@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 
-from .loader import Sale
+from .loader import UNKNOWN, Sale
 
 
 @dataclass(frozen=True)
@@ -76,16 +76,20 @@ def years(sales: Iterable[Sale]) -> list[int]:
 def group_by(sales: list[Sale], key: Callable[[Sale], str], with_category: bool = False) -> list[GroupRow]:
     totals: dict[str, list[float]] = defaultdict(lambda: [0, 0, 0.0])  # orders, units, revenue
     categories: dict[str, str] = {}
+    names: dict[str, str] = {}
     for sale in sales:
-        bucket = totals[key(sale)]
+        # "Amman" and "amman" are one group, shown the way it was written first
+        name = names.setdefault(key(sale).casefold(), key(sale))
+        bucket = totals[name]
         bucket[0] += 1
         bucket[1] += sale.quantity
         bucket[2] += sale.total
-        categories.setdefault(key(sale), sale.category)
+        if categories.get(name, UNKNOWN) == UNKNOWN:
+            categories[name] = sale.category
 
     grand_total = sum(bucket[2] for bucket in totals.values()) or 1.0
     rows = [
-        GroupRow(name, int(orders), int(units), round(revenue, 2), revenue / grand_total,
+        GroupRow(name, int(orders), int(units), round(revenue, 3), revenue / grand_total,
                  categories[name] if with_category else "")
         for name, (orders, units, revenue) in totals.items()
     ]
@@ -110,7 +114,7 @@ def monthly(sales: list[Sale]) -> list[MonthRow]:
     while month <= last:
         orders, units, revenue = totals.get(month, (0, 0, 0.0))
         growth = (revenue - previous) / previous if previous else None
-        rows.append(MonthRow(month, int(orders), int(units), round(revenue, 2), growth))
+        rows.append(MonthRow(month, int(orders), int(units), round(revenue, 3), growth))
         previous = revenue
         month = date(month.year + month.month // 12, month.month % 12 + 1, 1)
     return rows
@@ -120,7 +124,7 @@ def summarize(sales: list[Sale]) -> Summary:
     if not sales:
         return Summary()
     return Summary(
-        revenue=round(sum(sale.total for sale in sales), 2),
+        revenue=round(sum(sale.total for sale in sales), 3),
         orders=len(sales),
         units=sum(sale.quantity for sale in sales),
         first_date=min(sale.date for sale in sales),

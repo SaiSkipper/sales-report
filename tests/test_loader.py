@@ -6,6 +6,7 @@ from sales_report.loader import (
     UNKNOWN,
     load_file,
     map_columns,
+    month_comes_first,
     parse_date,
     parse_number,
     rows_to_sales,
@@ -129,3 +130,103 @@ def test_load_csv_with_semicolons_and_local_formats(csv_file):
 def test_unsupported_file(tmp_path):
     with pytest.raises(ValueError, match="Unsupported"):
         load_file(tmp_path / "sales.pdf")
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("Rs.100", 100.0), ("د.أ 350", 350.0), ("٣٫٥", 3.5), ("1.200,50", 1200.5), ("1.200.000", 1200000.0),
+    ("0,125", 0.125), ("(20)", -20.0), ("1 200,50", 1200.5),
+])
+def test_numbers_that_used_to_be_misread(value, expected):
+    assert parse_number(value, "price") == expected
+
+
+@pytest.mark.parametrize("value", ["5 m2", "10 x 5", "1e5", "50%", float("nan"), float("inf")])
+def test_numbers_are_never_guessed(value):
+    with pytest.raises(ValueError, match="price"):
+        parse_number(value, "price")
+
+
+@pytest.mark.parametrize("value", ["5/1/26", "٠٥/٠١/٢٠٢٦", "2026-01-05T10:00:00Z", "05/01/2026 10:30 PM", "5-Jan-26",
+                                   "2026-01-05 10:00:00.123"])
+def test_more_date_formats(value):
+    assert parse_date(value) == date(2026, 1, 5)
+
+
+def test_month_first_files_are_read_month_first():
+    assert month_comes_first(["01/05/2026", "12/25/2026"])
+    assert not month_comes_first(["01/05/2026", "05/06/2026"])
+    assert not month_comes_first(["25/12/2026", "12/25/2026"])  # both ways: the odd one is reported
+    rows = [["Date", "Product", "Qty", "Price"], ["01/05/2026", "A", 1, 1], ["12/25/2026", "A", 1, 1]]
+    assert [s.date for s in rows_to_sales(rows).sales] == [date(2026, 1, 5), date(2026, 12, 25)]
+
+
+def test_the_best_column_is_used_when_several_could_be():
+    columns = map_columns(["Date", "Product", "Unit cost", "Price", "Qty", "Amount", "Line total", "City", "Region"])
+    assert (columns["unit_price"], columns["total"], columns["region"]) == (3, 6, 8)
+    with pytest.raises(ValueError, match="unit price or total"):  # what it cost is not what it sold for
+        map_columns(["Date", "Product", "Qty", "Unit cost"])
+
+
+def test_title_above_the_header():
+    rows = [["Shop sales 2026"], [], ["Date", "Product", "Qty", "Price"], ["2026-01-05", "A", "x", 1]]
+    assert rows_to_sales(rows).issues[0].row == 4
+    with pytest.raises(ValueError, match="Missing column.*: quantity.*Columns found: Date"):
+        rows_to_sales([["Shop sales"], ["Date", "Product", "Price"], ["2026-01-05", "A", 1]])
+
+
+def test_decimal_comma_files_and_three_decimals(tmp_path):
+    path = tmp_path / "o.csv"
+    path.write_text("Date;Product;Qty;Price\n2026-01-05;A;1;12,50\n2026-01-06;B;1;1.250\n2026-01-07;C;1;0,125\n",
+                    encoding="utf-8")
+    assert [s.total for s in load_file(path).sales] == [12.5, 1250.0, 0.125]
+
+
+def test_csv_encodings(tmp_path):
+    text = "Date\tProduct\tQty\tPrice\n2026-01-05\tقهوة\t1\t10\n"
+    path = tmp_path / "o.csv"
+    path.write_bytes(text.encode("utf-16"))
+    assert load_file(path).sales[0].product == "قهوة"
+    path.write_bytes(text.encode("cp1256"))
+    with pytest.raises(ValueError, match="CSV UTF-8"):
+        load_file(path)
+
+
+def test_cells_excel_cannot_hold_and_formula_errors():
+    rows = [["Date", "Product", "Qty", "Price"], ["2026-01-05", "A\x0bB", 1, 1], ["2026-01-05", "#N/A", 1, 1],
+            ["2026-01-05", 1001.0, 1, 1]]
+    result = rows_to_sales(rows)
+    assert [s.product for s in result.sales] == ["AB", "1001"]
+    assert result.issues[0].reason == "product is an Excel error (#N/A)"
+
+
+def workbook_with(path, sheets):
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for title, rows in sheets.items():
+        sheet = workbook.create_sheet(title)
+        for row in rows:
+            sheet.append(row)
+    workbook.save(path)
+    return path
+
+
+def test_sheets_with_sales_that_were_not_read_are_named(tmp_path):
+    header = ["Date", "Product", "Qty", "Price"]
+    path = workbook_with(tmp_path / "year.xlsx", {
+        "Notes": [["Read me"]], "Jan": [header, [date(2026, 1, 5), "A", 1, 1]],
+        "Feb": [header, [date(2026, 2, 5), "B", 1, 1]], "Mar": [header]})
+    result = load_file(path)
+    assert (result.sheet, result.other_sheets, result.sales[0].product) == ("Jan", ["Feb"], "A")
+    result = load_file(path, "Feb")
+    assert (result.sheet, result.other_sheets, result.sales[0].product) == ("Feb", ["Jan"], "B")
+    with pytest.raises(ValueError, match="Missing column"):
+        load_file(path, "Notes")
+
+
+def test_damaged_excel_file(tmp_path):
+    path = tmp_path / "x.xlsx"
+    path.write_text("not excel", encoding="utf-8")
+    with pytest.raises(ValueError, match="could not be opened"):
+        load_file(path)

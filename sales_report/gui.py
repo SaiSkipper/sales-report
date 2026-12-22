@@ -189,6 +189,8 @@ class App:
         self.result: LoadResult | None = None
         self.summary: Summary | None = None
         self.sales = []
+        self.path: Path | None = None  # the file on screen, None for a Google Sheet
+        self._loading = False
         self._jobs: queue.Queue = queue.Queue()
 
         root.title("Sales Report")
@@ -261,6 +263,10 @@ class App:
         self.year_box.pack(side="right")
         self.year_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
         ttk.Label(bar, text="Show").pack(side="right", padx=6)
+        self.sheet_var = tk.StringVar()  # only shown for a workbook with sales on several sheets
+        self.sheet_box = ttk.Combobox(bar, textvariable=self.sheet_var, state="readonly", width=16)
+        self.sheet_box.bind("<<ComboboxSelected>>", lambda _e: self.load_path(self.path, self.sheet_var.get()))
+        self.sheet_label = ttk.Label(bar, text="Sheet")
 
         cards = ttk.Frame(self.dashboard)
         cards.pack(fill="x", pady=(0, 12))
@@ -327,8 +333,8 @@ class App:
         if chosen:
             self.load_path(Path(chosen))
 
-    def load_path(self, path: Path) -> None:
-        self._run(lambda: load_file(path), f"Reading {path.name}…")
+    def load_path(self, path: Path, sheet: str | None = None) -> None:
+        self._run(lambda: load_file(path, sheet), f"Reading {path.name}…", path)
 
     def open_google(self) -> None:
         GoogleDialog(self.root, self.load_google)
@@ -342,8 +348,11 @@ class App:
 
         self._run(job, "Connecting to Google Sheets…")
 
-    def _run(self, job: Callable[[], Any], message: str) -> None:
+    def _run(self, job: Callable[[], Any], message: str, path: Path | None = None) -> None:
         """Run slow work (reading files, network) in a thread so the window stays responsive."""
+        if self._loading:  # one file at a time, or the slower one would win
+            return
+        self._loading, self._next_path = True, path
         self.status.set(message)
         self.root.config(cursor="watch")
 
@@ -363,10 +372,14 @@ class App:
             self.root.after(100, self._check_job)
             return
         self.root.config(cursor="")
+        self._loading = False
         if outcome == "error":
             self.status.set("Could not load the data")
+            if self.result:
+                self.sheet_var.set(self.result.sheet)
             messagebox.showerror("Sales Report", f"Could not load the data:\n\n{payload}")
             return
+        self.path = self._next_path
         self.set_result(payload)
 
     def set_result(self, result: LoadResult) -> None:
@@ -374,6 +387,13 @@ class App:
         options = [ALL_YEARS] + [str(y) for y in reversed(years(result.sales))]
         self.year_box.configure(values=options)
         self.year_var.set(ALL_YEARS)
+        self.sheet_label.pack_forget()
+        self.sheet_box.pack_forget()
+        if result.other_sheets:
+            self.sheet_box.configure(values=[result.sheet, *result.other_sheets])
+            self.sheet_var.set(result.sheet)
+            self.sheet_box.pack(side="right", padx=(0, 10))
+            self.sheet_label.pack(side="right", padx=6)
         self.save_button.configure(state="normal")
         self._show(self.dashboard)
         self.refresh()
@@ -411,6 +431,8 @@ class App:
         self.tabs.tab(3, text=f"Data issues ({len(self.result.issues)})")
 
         skipped = f" · {len(self.result.issues)} rows skipped (see Data issues)" if self.result.issues else ""
+        if self.result.other_sheets:
+            skipped += f" · only the sheet {self.result.sheet} is shown, {len(self.result.other_sheets)} more hold sales"
         self.status.set(f"{len(self.sales):,} sales loaded{skipped}")
 
     # ------------------------------------------------------------------ saving
@@ -423,11 +445,17 @@ class App:
             initialfile=default_report_name(self.result.source, self.year_var.get()))
         if not target:
             return
+        if self.path and Path(target).resolve() == self.path.resolve():
+            messagebox.showerror("Sales Report", "That is the sales file itself. Choose another name for the report.")
+            return
         try:
             path = build_report(self.summary, self.sales, self.result.issues, Path(target),
                                 source=self.result.source)
         except PermissionError:
             messagebox.showerror("Sales Report", "Could not save the file. Is it open in Excel? Close it and try again.")
+            return
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Sales Report", f"Could not save the report:\n\n{error}")
             return
         self.status.set(f"Report saved to {path}")
         if hasattr(os, "startfile") and messagebox.askyesno("Sales Report", "Report saved. Open it now?"):

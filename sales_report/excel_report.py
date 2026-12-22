@@ -18,6 +18,7 @@ from .analysis import GroupRow, Summary
 from .loader import Issue, Sale
 
 MONEY = "#,##0.00"
+PRICE = "#,##0.00##"  # shows 0.125 in full
 INTEGER = "#,##0"
 PERCENT = "0.0%"
 DATE = "yyyy-mm-dd"
@@ -199,7 +200,7 @@ def _data_sheet(ws: Worksheet, sales: list[Sale]) -> None:
     for row in ws.iter_rows(min_row=2):
         row[0].number_format = DATE
         row[4].number_format = INTEGER
-        row[5].number_format = MONEY
+        row[5].number_format = PRICE
         row[6].number_format = MONEY
     if sales:  # an Excel "Table" gives filter buttons and banded rows
         table = Table(displayName="SalesData", ref=f"A1:G{len(sales) + 1}")
@@ -232,6 +233,8 @@ def build_report(summary: Summary, sales: list[Sale], issues: list[Issue], path:
     if issues:
         _issues_sheet(workbook.create_sheet("Issues"), issues)
 
+    if path.suffix.lower() != ".xlsx":
+        path = path.with_name(path.name + ".xlsx")  # Excel opens nothing else
     path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(path)
     return path

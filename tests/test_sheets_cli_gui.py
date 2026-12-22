@@ -128,6 +128,17 @@ def test_cli_says_when_no_sales_match(csv_file, tmp_path, capsys):
     assert "No sales" in capsys.readouterr().err
 
 
+def test_cli_never_replaces_the_sales_file(excel_file, capsys):
+    before = excel_file.read_bytes()
+    assert main([str(excel_file), "-o", str(excel_file)]) == EXIT_ERROR
+    assert "would replace the sales file" in capsys.readouterr().err and excel_file.read_bytes() == before
+
+
+def test_cli_adds_the_file_ending(excel_file, tmp_path):
+    assert main([str(excel_file), "-o", str(tmp_path / "january.2026")]) == EXIT_OK
+    assert (tmp_path / "january.2026.xlsx").exists()
+
+
 def test_cli_errors(tmp_path, capsys):
     assert main([str(tmp_path / "missing.xlsx")]) == EXIT_ERROR
     bad = tmp_path / "bad.csv"
@@ -136,7 +147,8 @@ def test_cli_errors(tmp_path, capsys):
     assert "Missing column" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("args", [[], ["x.xlsx", "--google", "url"], ["--google", "url"]])
+@pytest.mark.parametrize("args", [[], ["x.xlsx", "--google", "url"], ["--google", "url"],
+                                  ["x.xlsx", "--publish"]])
 def test_cli_usage_errors(args):
     with pytest.raises(SystemExit) as error:
         main(args)
@@ -172,5 +184,12 @@ def test_window_shows_data(excel_file):
         assert len(app.months_table.tree.get_children()) == 4  # Jan-Apr, March empty
         assert len(app.issues_table.tree.get_children()) == 1
         assert app.year_box.cget("values")[0] == ALL_YEARS
+        assert not app.sheet_box.winfo_manager()
+
+        result = load_file(excel_file)
+        result.other_sheets = ["Feb"]
+        app.set_result(result)
+        assert app.sheet_box.winfo_manager() and app.sheet_box.cget("values") == ("Sales", "Feb")
+        assert "1 more hold sales" in app.status.get()
     finally:
         root.destroy()

@@ -108,3 +108,8 @@ def test_text_from_the_data_never_becomes_a_formula(tmp_path):
     texts = {cell.value for sheet in workbook for row in sheet.iter_rows() for cell in row if cell.data_type == "s"}
     assert found == []
     assert data_values <= texts
+
+
+def test_names_that_differ_only_in_case_are_one_group():
+    rows = summarize([sale(date(2026, 1, 5), region="Amman"), sale(date(2026, 1, 6), region="amman")]).regions
+    assert [(r.name, r.orders) for r in rows] == [("Amman", 2)]

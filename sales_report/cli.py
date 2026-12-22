@@ -84,6 +84,11 @@ def print_summary(result: LoadResult, sales_count: int, summary, top: int = 5) -
             print(f"    … and {len(result.issues) - 10} more (see the Issues sheet)")
 
 
+def other_sheets_note(result: LoadResult) -> str:
+    return (f"Only the sheet {result.sheet!r} was read. These hold sales too: {', '.join(result.other_sheets)} "
+            "(choose one with --sheet)")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -91,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("give either a FILE or --google URL")
     if args.google and not args.credentials:
         parser.error("--google needs --credentials (a service account JSON key)")
+    if args.publish and not args.google:
+        parser.error("--publish needs --google: it writes the summary to that spreadsheet")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -105,12 +112,17 @@ def main(argv: list[str] | None = None) -> int:
             if not args.file.is_file():
                 print(f"sales-report: no such file: {args.file}", file=sys.stderr)
                 return EXIT_ERROR
+            if args.output and args.output.resolve() == args.file.resolve():
+                print("sales-report: the report would replace the sales file; choose another --output", file=sys.stderr)
+                return EXIT_ERROR
             result = load_file(args.file, args.sheet)
             default_output = args.file.with_name(f"{args.file.stem} report.xlsx")
 
         sales = filter_sales(result.sales, args.start, args.end, args.year)
         summary = summarize(sales)
         print_summary(result, len(sales), summary)
+        if result.other_sheets:
+            print(f"\n  Note: {other_sheets_note(result)}")
         if not sales:
             where = "in the chosen dates" if (args.start or args.end or args.year) else "in the file"
             print(f"\nsales-report: No sales {where}, so the report is empty.", file=sys.stderr)
