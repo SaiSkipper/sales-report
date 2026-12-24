@@ -25,7 +25,6 @@ def check(folder: Path) -> None:
     root.destroy()
 
 
-
 def main() -> int:
     if sys.argv[1:2] != ["--check"]:
         from sales_report.gui import main as start

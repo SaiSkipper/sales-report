@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sales-report"
-version = "1.1.0"
+version = "1.1.1"
 description = "Turn raw sales data from Excel, CSV or Google Sheets into a formatted Excel report with charts."
 readme = "README.md"
 requires-python = ">=3.10"

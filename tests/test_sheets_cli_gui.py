@@ -193,3 +193,22 @@ def test_window_shows_data(excel_file):
         assert "1 more hold sales" in app.status.get()
     finally:
         root.destroy()
+
+
+def test_an_unexpected_error_is_shown_once(monkeypatch):
+    import types
+
+    from sales_report import gui as module
+
+    shown = []
+    window = types.SimpleNamespace()
+    module.show_errors(window)
+    error = ValueError("odd file")
+
+    def showerror(title, text):
+        shown.append(text)
+        window.report_callback_exception(ValueError, error, None)  # it repeats while the message is open
+
+    monkeypatch.setattr(module.messagebox, "showerror", showerror)
+    window.report_callback_exception(ValueError, error, None)
+    assert len(shown) == 1 and "ValueError: odd file" in shown[0]
