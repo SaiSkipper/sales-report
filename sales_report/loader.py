@@ -23,22 +23,25 @@ from .numbers import parse_decimal, uses_decimal_comma
 # When a file has several of them ("Amount" and "Line total"), the one listed first here is used.
 # Arabic names are written folded (ا for أ إ آ, ه for ة, ي for ى), as normalize_header folds them.
 COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
-    "date": ("sale date", "order date", "date", "invoice date", "day",
+    "date": ("sale date", "date of sale", "sales date", "order date", "date", "invoice date", "transaction date", "day",
              "تاريخ البيع", "التاريخ", "تاريخ", "تاريخ الفاتوره", "اليوم"),
-    "product": ("product", "product name", "item", "item name", "description",
+    "product": ("product", "product name", "item", "item name", "product description", "item description", "description",
                 "المنتج", "منتج", "اسم المنتج", "الصنف", "صنف", "اسم الصنف", "البيان", "الوصف"),
-    "category": ("category", "product category", "group", "type",
+    "category": ("category", "product category", "item category", "group", "type",
                  "الفئه", "فئه", "التصنيف", "تصنيف", "المجموعه", "النوع"),
     "region": ("region", "city", "branch", "store", "location", "area",
                "المنطقه", "منطقه", "المدينه", "مدينه", "الفرع", "فرع", "المتجر", "الموقع"),
-    "quantity": ("quantity", "qty", "units sold", "units", "count",
+    "quantity": ("quantity", "qty", "quantity sold", "qty sold", "units sold", "units", "quantity ordered",
+                 "qty ordered", "count",
                  "الكميه", "كميه", "الوحدات المباعه", "العدد", "عدد"),
-    "unit_price": ("unit price", "price per unit", "price",
+    "unit_price": ("unit price", "price per unit", "price each", "item price", "selling price", "price",
                    "سعر الوحده", "سعر القطعه", "السعر الافرادي", "السعر", "سعر"),
-    "total": ("line total", "total", "total price", "revenue", "amount", "sales",
+    "total": ("line total", "total", "total price", "total amount", "total sales", "sales amount", "total revenue",
+              "revenue", "amount", "sales",
               "الاجمالي", "اجمالي", "المجموع", "قيمه البيع", "المبلغ", "الايراد", "المبيعات"),
 }
 REQUIRED = ("date", "product", "quantity")
+_CURRENCY_NOTE = re.compile(r"\s*[(\[]\s*(?:[a-z]{2,3}|[$€£¥₪₺]|د\.?ا\.?|ر\.?س\.?|ج\.?م\.?|دينار|ريال|درهم|جنيه|دولار)\s*[)\]]$")
 
 DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%b-%y",
                 "%b %d, %Y", "%B %d, %Y")
@@ -86,6 +89,11 @@ _ARABIC_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "�
 
 def normalize_header(value: Any) -> str:
     return re.sub(r"[\s_\-]+", " ", str(value or "").strip().lower().translate(_ARABIC_FOLD))
+
+
+def _short_header(value: Any) -> str:
+    """The header without a closing full stop or a currency in brackets: "Unit Price (JOD)", "Qty."."""
+    return _CURRENCY_NOTE.sub("", normalize_header(value)).rstrip(" .:")
 
 
 def is_missing(value: Any) -> bool:
@@ -164,12 +172,12 @@ def clean_text(value: Any, default: str = "", name: str = "text") -> str:
 
 def map_columns(headers: Sequence[Any]) -> dict[str, int]:
     """Find which column holds which field. Raises ValueError naming what is missing."""
-    names = [normalize_header(header) for header in headers]
     found: dict[str, int] = {}
-    for field_name, aliases in COLUMN_ALIASES.items():
-        alias = next((alias for alias in aliases if alias in names), None)
-        if alias is not None:
-            found[field_name] = names.index(alias)
+    for names in ([normalize_header(header) for header in headers], [_short_header(header) for header in headers]):
+        for field_name, aliases in COLUMN_ALIASES.items():  # a header written exactly as listed wins
+            alias = next((alias for alias in aliases if alias in names), None)
+            if alias is not None:
+                found.setdefault(field_name, names.index(alias))
 
     missing = [name for name in REQUIRED if name not in found]
     if "unit_price" not in found and "total" not in found:
@@ -227,7 +235,7 @@ def find_header(rows: Sequence[Sequence[Any]]) -> tuple[int, dict[str, int]]:
         try:
             return position, map_columns(row)
         except ValueError as error:
-            names = {normalize_header(value) for value in row}
+            names = {_short_header(value) for value in row}
             known = sum(not names.isdisjoint(aliases) for aliases in COLUMN_ALIASES.values())
             if best is None or known > best[0]:
                 best = (known, error)
@@ -263,20 +271,41 @@ def rows_to_sales(rows: Iterable[Sequence[Any]], source: str = "") -> LoadResult
 # --------------------------------------------------------------------------- files
 
 
+_ACCENTED_WORD = re.compile(r"[^\W\d_]*[^\W\d_a-zA-Z][^\W\d_]*")  # a word with a letter outside plain English
+_ARABIC_WORD = re.compile(r"[\u0621-\u064A\u067E\u0686\u0698\u06AF\u06A9\u0640]+")
+
+
+def _arabic_windows_text(data: bytes) -> str | None:
+    """Text saved by an Arabic Excel as plain "CSV" (Windows-1256), or None when it is some other alphabet.
+
+    Any bytes can be read as Windows-1256, so it only counts when every such word comes out fully Arabic: Russian
+    or Greek read this way gives words that mix Arabic and French letters.
+    """
+    try:
+        text = data.decode("cp1256")
+    except UnicodeDecodeError:
+        return None
+    words = _ACCENTED_WORD.findall(text)
+    long_enough = any(len(word) > 2 for word in words)
+    return text if long_enough and all(_ARABIC_WORD.fullmatch(word) for word in words) else None
+
+
 def load_csv(path: Path) -> LoadResult:
     data = path.read_bytes()
     try:  # Excel's "Unicode Text" is UTF-16, its "CSV UTF-8" starts with a mark
         text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     except UnicodeDecodeError:
+        text = _arabic_windows_text(data)
+    if text is None:
         raise ValueError(f"{path.name} is not saved as UTF-8, so names could come out wrong. In Excel, choose "
-                         "Save As and the type \"CSV UTF-8\", or open the .xlsx file directly") from None
+                         "Save As and the type \"CSV UTF-8\", or open the .xlsx file directly")
 
     def read(delimiter: str) -> list[list[str]]:
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
 
     def known_headers(rows: list[list[str]]) -> int:
         every_alias = {alias for aliases in COLUMN_ALIASES.values() for alias in aliases}
-        return max((sum(normalize_header(cell) in every_alias for cell in row) for row in rows[:HEADER_SEARCH]),
+        return max((sum(_short_header(cell) in every_alias for cell in row) for row in rows[:HEADER_SEARCH]),
                    default=0)
 
     try:

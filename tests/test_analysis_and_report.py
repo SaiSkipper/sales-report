@@ -1,3 +1,4 @@
+import time
 from datetime import date
 
 import pytest
@@ -5,7 +6,7 @@ from openpyxl import load_workbook
 
 from sales_report.analysis import filter_sales, monthly, summarize, years
 from sales_report.excel_report import build_report
-from sales_report.loader import Issue
+from sales_report.loader import Issue, Sale
 
 from .conftest import sale
 
@@ -113,3 +114,15 @@ def test_text_from_the_data_never_becomes_a_formula(tmp_path):
 def test_names_that_differ_only_in_case_are_one_group():
     rows = summarize([sale(date(2026, 1, 5), region="Amman"), sale(date(2026, 1, 6), region="amman")]).regions
     assert [(r.name, r.orders) for r in rows] == [("Amman", 2)]
+
+
+def test_a_big_file_is_written_in_time_that_grows_with_its_rows(tmp_path):
+    # Looking up the last row for every sale once made 20,000 rows take minutes.
+    def seconds(count):
+        sales = [Sale(date(2026, 1 + i % 12, 1), f"Item {i % 50}", "C", "R", 1, 2.0, 2.0) for i in range(count)]
+        start = time.perf_counter()
+        build_report(summarize(sales), sales, [], tmp_path / f"{count}.xlsx")
+        return time.perf_counter() - start
+
+    seconds(100)
+    assert seconds(8000) < 16 * seconds(1000) + 1

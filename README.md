@@ -36,6 +36,14 @@ The totals are real Excel formulas, so the workbook stays correct if someone edi
 |---|---|
 | ![Products tab](docs/screenshots/products.png) | ![Issues tab](docs/screenshots/issues.png) |
 
+## Download for Windows
+
+**[Download SalesReport-windows.zip](https://github.com/SaiSkipper/sales-report/releases/latest/download/SalesReport-windows.zip)**,
+extract it and start `SalesReport.exe`. Python is not needed.
+
+The program is built from this code by [GitHub Actions](.github/workflows/release.yml), but it is not signed with a
+paid certificate. Windows may warn about it, and Smart App Control refuses to start it. If so, use Python as below.
+
 ## Installation
 
 ```bash
@@ -71,12 +79,15 @@ the first sheet with these columns is read (the others are named, and you can ch
 
 | Field | Required | Accepted header names |
 |---|---|---|
-| Date | yes | Date, Order Date, Sale Date, Invoice Date · التاريخ، تاريخ البيع |
-| Product | yes | Product, Item, Product Name, Description · المنتج، الصنف، البيان |
-| Quantity | yes | Quantity, Qty, Units, Units Sold · الكمية، العدد |
+| Date | yes | Date, Order Date, Sale Date, Invoice Date, Transaction Date · التاريخ، تاريخ البيع |
+| Product | yes | Product, Item, Product Name, Description, Item Description · المنتج، الصنف، البيان |
+| Quantity | yes | Quantity, Qty, Units, Units Sold, Qty Sold · الكمية، العدد |
 | Unit price **or** total | one of them | Unit Price, Price · Total, Revenue, Amount, Line Total · السعر، سعر الوحدة · الإجمالي، المبلغ |
 | Category | no | Category, Group, Type · الفئة، التصنيف |
 | Region | no | Region, City, Branch, Store, Location · المنطقة، المدينة، الفرع |
+
+A currency in brackets is fine: "Unit Price (JOD)" is read as "Unit Price". CSV files can be UTF-8, Excel's
+"Unicode Text", or the plain CSV that an Arabic Excel saves (Windows-1256).
 
 ## Google Sheets
 

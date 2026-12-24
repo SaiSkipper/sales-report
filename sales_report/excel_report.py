@@ -196,8 +196,8 @@ def _data_sheet(ws: Worksheet, sales: list[Sale]) -> None:
     ws.append(titles)
     for sale in sales:
         ws.append([sale.date, sale.product, sale.category, sale.region, sale.quantity, sale.unit_price, sale.total])
-        _as_text(*ws[ws.max_row][1:4])
     for row in ws.iter_rows(min_row=2):
+        _as_text(*row[1:4])
         row[0].number_format = DATE
         row[4].number_format = INTEGER
         row[5].number_format = PRICE

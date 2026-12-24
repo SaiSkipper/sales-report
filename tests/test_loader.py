@@ -67,6 +67,20 @@ def test_map_columns_reads_arabic_headers():
                                                                    "unit_price": 3}
 
 
+@pytest.mark.parametrize("headers", [
+    ["Invoice Date", "Item Description", "Qty Sold", "Unit Price (JOD)"],
+    ["Transaction Date", "Product Description", "Quantity Sold", "Selling Price"],
+    ["Date", "Item", "Qty.", "Price ($)"],
+    ["التاريخ", "الصنف", "الكمية", "السعر (د.أ)"],
+])
+def test_map_columns_knows_the_headers_shop_programs_write(headers):
+    assert map_columns(headers) == {"date": 0, "product": 1, "quantity": 2, "unit_price": 3}
+
+
+def test_a_header_written_exactly_wins_over_one_with_a_currency():
+    assert map_columns(["Date", "Item", "Qty", "Price (USD)", "Price"])["unit_price"] == 4
+
+
 def test_map_columns_explains_what_is_missing():
     with pytest.raises(ValueError, match=r"Missing column\(s\): quantity, unit price or total.*Columns found: Date"):
         map_columns(["Date", "Product"])
@@ -186,7 +200,17 @@ def test_csv_encodings(tmp_path):
     path = tmp_path / "o.csv"
     path.write_bytes(text.encode("utf-16"))
     assert load_file(path).sales[0].product == "قهوة"
-    path.write_bytes(text.encode("cp1256"))
+    path.write_bytes(text.encode("cp1256"))  # what an Arabic Excel saves as plain "CSV"
+    assert load_file(path).sales[0].product == "قهوة"
+
+
+@pytest.mark.parametrize(("name", "encoding"), [
+    ("Кофе зерновой", "cp1251"), ("Καφές φίλτρου", "cp1253"), ("Kawa żółta", "cp1250"), ("Käse groß", "cp1252"),
+    ("Café crème", "cp1252"), ("קפה שחור", "cp1255"),
+])
+def test_other_alphabets_are_refused_instead_of_read_as_arabic(tmp_path, name, encoding):
+    path = tmp_path / "o.csv"
+    path.write_bytes(f"Date,Product,Qty,Price\n2026-01-05,{name},1,10\n".encode(encoding))
     with pytest.raises(ValueError, match="CSV UTF-8"):
         load_file(path)
 
